@@ -24,6 +24,10 @@ def search_wisata(
             .execute()
         )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Gagal mencari wisata: {e}")
+        print("ERROR SEARCH:", repr(e))
+        # 403 = teksnya mirip serangan SQL dan diblokir firewall Supabase
+        if str(getattr(e, "code", "")) == "403":
+            raise HTTPException(status_code=400, detail="Kata kunci tidak bisa dipakai.")
+        raise HTTPException(status_code=500, detail="Gagal mencari wisata.")
 
     return {"query": keyword, "total": len(res.data), "data": res.data}

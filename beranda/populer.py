@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query
 from supabase_client import supabase
 
-from jelajahi.detail import _bersih, _singkat
+from jelajahi.detail import _bersih, _foto, _singkat
 
 router = APIRouter(prefix="/beranda", tags=["Beranda"])
 
@@ -44,7 +44,7 @@ def destinasi_populer(
         deskripsi_map, utama_map = {}, {}
         for d in detail:
             deskripsi_map.setdefault(d["wisata_id"], _bersih(d["deskripsi"]))
-            utama_map.setdefault(d["wisata_id"], _bersih(d["photo_url_utama"]))
+            utama_map.setdefault(d["wisata_id"], _foto(d["photo_url_utama"]))
 
         # foto: yang is_primary dulu, cadangan photo_url_utama
         foto_rows = (
@@ -58,7 +58,7 @@ def destinasi_populer(
         )
         foto_map = {}
         for f in foto_rows:
-            if _bersih(f["photo_url"]):
+            if _foto(f["photo_url"]):
                 foto_map.setdefault(f["wisata_id"], f["photo_url"])
 
         # 3. Gabungkan

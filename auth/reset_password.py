@@ -1,3 +1,7 @@
+import base64
+import json
+import time
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
@@ -16,6 +20,20 @@ router = APIRouter(
 class ResetPasswordRequest(BaseModel):
     access_token: str
     new_password: str
+
+
+def dari_link_reset(token: str) -> bool:
+    """True kalau sesi token ini dibuat lewat link email dalam 1 jam terakhir.
+
+    Hanya dipanggil setelah token diverifikasi Supabase, jadi isinya bisa dipercaya.
+    """
+    isi = token.split(".")[1]
+    klaim = json.loads(base64.urlsafe_b64decode(isi + "=" * (-len(isi) % 4)))
+
+    return any(
+        a.get("method") in ("recovery", "otp") and time.time() - a.get("timestamp", 0) < 3600
+        for a in klaim.get("amr") or []
+    )
 
 
 @router.post("/reset-password")
@@ -45,6 +63,16 @@ def reset_password(
 
 
         user_id = result.user.id
+
+        if not dari_link_reset(data.access_token):
+
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "Ganti password hanya bisa lewat link reset di email. "
+                    "Kalau sudah login, pakai menu edit profil."
+                )
+            )
 
         print("====================================")
         print("🔐 RESET PASSWORD")

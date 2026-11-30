@@ -1,5 +1,7 @@
 import os
 
+import re
+
 import secrets
 
 import hashlib
@@ -7,6 +9,8 @@ import hashlib
 import threading
 
 import requests
+
+import bcrypt
 
 
 from datetime import datetime, timedelta, timezone
@@ -42,63 +46,6 @@ class RegisterRequest(BaseModel):
 class VerifyOTPRequest(BaseModel):
     email: EmailStr
     otp: str
-
-
-# =========================================================
-# PASSWORD HASH
-# =========================================================
-
-def hash_password(password: str) -> str:
-    """
-    Hash password menggunakan PBKDF2 SHA-256.
-
-    Hasil:
-        salt$password_hash
-    """
-
-    salt = secrets.token_hex(16)
-
-    password_hash = hashlib.pbkdf2_hmac(
-        "sha256",
-        password.encode("utf-8"),
-        salt.encode("utf-8"),
-        100_000
-    ).hex()
-
-    return f"{salt}${password_hash}"
-
-
-# =========================================================
-# VERIFY PASSWORD
-# =========================================================
-
-def verify_password(
-    password: str,
-    stored_password: str
-) -> bool:
-
-    try:
-
-        salt, password_hash = stored_password.split(
-            "$",
-            1
-        )
-
-        check_hash = hashlib.pbkdf2_hmac(
-            "sha256",
-            password.encode("utf-8"),
-            salt.encode("utf-8"),
-            100_000
-        ).hex()
-
-        return secrets.compare_digest(
-            check_hash,
-            password_hash
-        )
-
-    except Exception:
-
-        return False
 
 
 # =========================================================
@@ -211,6 +158,14 @@ def register(data: RegisterRequest):
             )
 
 
+        if len(password.encode("utf-8")) > 72:  # batas bcrypt
+
+            raise HTTPException(
+                status_code=400,
+                detail="Password maksimal 72 karakter."
+            )
+
+
         # =================================================
         # 2. CEK EMAIL DI USERS
         # =================================================
@@ -278,7 +233,11 @@ def register(data: RegisterRequest):
         # 6. HASH PASSWORD
         # =================================================
 
-        password_hash = password
+        # Supabase menerima hash bcrypt, jadi password asli tidak perlu disimpan
+        password_hash = bcrypt.hashpw(
+            password.encode("utf-8"),
+            bcrypt.gensalt()
+        ).decode("ascii")
 
 
         # =================================================
@@ -571,9 +530,12 @@ def verify_otp(data: VerifyOTPRequest):
             hapus_pending()
             raise HTTPException(status_code=409, detail="Email sudah terdaftar. Silakan login.")
 
+        # baris lama (dibuat sebelum password disamarkan) masih berisi teks asli
+        sudah_hash = re.fullmatch(r"\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}", pending["password"])
+
         hasil = admin.auth.admin.create_user({
             "email": pending["email"],
-            "password": pending["password"],
+            "password_hash" if sudah_hash else "password": pending["password"],
             "email_confirm": True,
             "user_metadata": {"full_name": pending["name"]}
         })

@@ -6,15 +6,8 @@ from fastapi import (
     status
 )
 
-from fastapi.security import (
-    HTTPBearer,
-    HTTPAuthorizationCredentials
-)
-
-from supabase_client import (
-    supabase,
-    get_supabase_admin
-)
+from auth.dependencies import get_current_user
+from supabase_client import get_supabase_admin
 
 
 router = APIRouter(
@@ -22,43 +15,13 @@ router = APIRouter(
     tags=["Authentication"]
 )
 
-security = HTTPBearer()
-
 
 @router.delete("/delete-account")
 def delete_account(
-    credentials: HTTPAuthorizationCredentials = Depends(security)
+    user=Depends(get_current_user)
 ):
 
     try:
-
-        # =========================================================
-        # 1. AMBIL ACCESS TOKEN
-        # =========================================================
-
-        token = credentials.credentials
-
-        if not token:
-
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Access token tidak ditemukan."
-            )
-
-        # =========================================================
-        # 2. VALIDASI TOKEN & AMBIL USER
-        # =========================================================
-
-        result = supabase.auth.get_user(token)
-
-        if not result or not result.user:
-
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Token tidak valid atau sudah kedaluwarsa."
-            )
-
-        user = result.user
 
         user_id = user.id
         user_email = user.email

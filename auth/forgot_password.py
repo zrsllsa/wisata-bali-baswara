@@ -1,3 +1,5 @@
+import os
+
 from fastapi import APIRouter
 from pydantic import BaseModel, EmailStr
 
@@ -21,16 +23,13 @@ def forgot_password(
 
     try:
 
+        # kembali ke web dengan #access_token=...&type=recovery
+        # URL ini harus terdaftar di Supabase > Authentication > URL Configuration
+        frontend = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+
         supabase.auth.reset_password_for_email(
             str(data.email),
-            {
-                "redirect_to": (
-                    "https://"
-                    "bauble-clergyman-glisten"
-                    ".ngrok-free.dev"
-                    "/api/auth/reset-password"
-                )
-            }
+            {"redirect_to": f"{frontend}/"}
         )
 
     except Exception as e:

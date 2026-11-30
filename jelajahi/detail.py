@@ -15,6 +15,16 @@ def _bersih(v):
     return None if s == "" or s.lower() in ("nan", "none", "null") else s
 
 
+# link foto hasil ambil dari Google Maps sudah mati semua (403), jadi tidak dikirim ke frontend
+FOTO_MATI = ("googleusercontent.com/grass-cs/", "googleusercontent.com/gps-cs-s/")
+
+
+def _foto(v):
+    """URL foto yang masih bisa dipakai, atau None."""
+    s = _bersih(v)
+    return None if s and any(x in s for x in FOTO_MATI) else s
+
+
 def _singkat(teks: str, maks: int = 200) -> str:
     if len(teks) <= maks:
         return teks
@@ -77,11 +87,11 @@ def detail_destinasi(wisata_id: int):
         raise HTTPException(status_code=500, detail=f"Gagal mengambil detail wisata: {e}")
 
     # ---- foto: 1 acak dari wisata_foto, cadangan photo_url_utama ----
-    daftar_foto = [f["photo_url"] for f in foto_rows if _bersih(f.get("photo_url"))]
+    daftar_foto = [f["photo_url"] for f in foto_rows if _foto(f.get("photo_url"))]
     if daftar_foto:
         foto = random.choice(daftar_foto)
     else:
-        foto = _bersih(d.get("photo_url_utama"))
+        foto = _foto(d.get("photo_url_utama"))
 
     # ---- lokasi ----
     desa = _bersih(d.get("desa_kelurahan"))
