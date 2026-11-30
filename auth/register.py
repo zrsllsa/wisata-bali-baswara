@@ -4,6 +4,8 @@ import secrets
 
 import hashlib
 
+import threading
+
 import requests
 
 
@@ -14,6 +16,8 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, HTTPException
 
 from pydantic import BaseModel, EmailStr
+
+from supabase_auth.errors import AuthApiError
 
 from supabase_client import supabase, get_supabase_admin
 
@@ -492,312 +496,107 @@ def resend_otp(data: ResendOTPRequest):
 # VERIFY OTP
 # =========================================================
 
-@router.post("/verify-otp")
+MAKS_PERCOBAAN = 5
 
+# shortcut: hitungan disimpan di memori (cukup untuk 1 worker, kembali nol saat server restart);
+# pindahkan ke database kalau server dijalankan lebih dari 1 worker.
+percobaan: dict = {}
+kunci_percobaan = threading.Lock()
+
+
+@router.post("/verify-otp")
+@router.post("/verify-email")  # frontend memakai route ini
 def verify_otp(data: VerifyOTPRequest):
 
-    print("====================================")
+    email = str(data.email).lower().strip()
+    otp = data.otp.strip()
 
-    print("🔐 VERIFY OTP")
+    if not (otp.isdigit() and len(otp) == 6):
+        raise HTTPException(status_code=400, detail="OTP harus terdiri dari 6 digit angka.")
 
-    print("EMAIL:", data.email)
+    admin = get_supabase_admin()
 
-    print("====================================")
-
+    def hapus_pending():
+        admin.table("pending_registrations").delete().eq("email", email).execute()
 
     try:
-
-
-        # =================================================
-        # 1. NORMALISASI
-        # =================================================
-
-        email = str(data.email).lower().strip()
-
-        otp = data.otp.strip()
-
-
-        # =================================================
-        # 2. VALIDASI OTP
-        # =================================================
-
-        if not otp.isdigit():
-
-            raise HTTPException(
-                status_code=400,
-                detail="OTP harus berupa angka."
-            )
-
-
-        if len(otp) != 6:
-
-            raise HTTPException(
-                status_code=400,
-                detail="OTP harus terdiri dari 6 digit."
-            )
-
-
-        # =================================================
-        # 3. CARI PENDING REGISTRATION
-        # =================================================
-
-        result = (
-
-            supabase
-
-            .table("pending_registrations")
-
+        rows = (
+            admin.table("pending_registrations")
             .select("*")
-
             .eq("email", email)
-
             .limit(1)
-
             .execute()
-
+            .data
         )
-
-
-        if not result.data:
-
+        if not rows:
             raise HTTPException(
                 status_code=400,
-                detail=(
-                    "Data pendaftaran tidak ditemukan. "
-                    "Silakan daftar kembali."
-                )
+                detail="Data pendaftaran tidak ditemukan. Silakan daftar kembali."
             )
+        pending = rows[0]
 
+        expires_at = datetime.fromisoformat(pending["expires_at"].replace("Z", "+00:00"))
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
 
-        pending = result.data[0]
-
-
-        # =================================================
-        # 4. CEK EXPIRED
-        # =================================================
-
-        expires_at = datetime.fromisoformat(
-
-            pending["expires_at"].replace(
-                "Z",
-                "+00:00"
-            )
-
-        )
-
-
-        now = datetime.now(timezone.utc)
-
-
-        if now > expires_at:
-
-
-            # ---------------------------------------------
-            # HAPUS DATA EXPIRED
-            # ---------------------------------------------
-
-            admin.table(
-                "pending_registrations"
-            ).delete().eq(
-                "email",
-                email
-            ).execute()
-
-
+        # data tidak dihapus, supaya user masih bisa minta kirim ulang
+        if datetime.now(timezone.utc) > expires_at:
             raise HTTPException(
                 status_code=400,
-                detail=(
-                    "Kode OTP sudah kadaluarsa. "
-                    "Silakan daftar kembali."
-                )
+                detail="Kode OTP sudah kadaluarsa. Tekan Kirim ulang untuk mendapat kode baru."
             )
 
+        # dihitung dulu baru dibandingkan, supaya tebakan serentak tidak lolos dari batas
+        kunci = (email, pending["otp_hash"])  # kode baru = hitungan baru
+        with kunci_percobaan:
+            ke = percobaan.get(kunci, 0) + 1
+            percobaan[kunci] = ke
 
-        # =================================================
-        # 5. HASH OTP YANG DIINPUT USER
-        # =================================================
-
-        entered_otp_hash = hashlib.sha256(
-            otp.encode("utf-8")
-        ).hexdigest()
-
-
-        # =================================================
-        # 6. BANDINKAN OTP
-        # =================================================
+        if ke > MAKS_PERCOBAAN:
+            raise HTTPException(
+                status_code=429,
+                detail="Terlalu banyak percobaan. Tekan Kirim ulang untuk mendapat kode baru."
+            )
 
         if not secrets.compare_digest(
-            entered_otp_hash,
+            hashlib.sha256(otp.encode("utf-8")).hexdigest(),
             pending["otp_hash"]
         ):
-
             raise HTTPException(
                 status_code=400,
-                detail="Kode OTP salah."
+                detail=f"Kode OTP salah. Sisa percobaan: {MAKS_PERCOBAAN - ke}."
             )
 
+        if admin.table("users").select("id").eq("email", email).limit(1).execute().data:
+            hapus_pending()
+            raise HTTPException(status_code=409, detail="Email sudah terdaftar. Silakan login.")
 
-        print(
-            "✅ OTP BENAR"
-        )
-
-
-        # =================================================
-        # 7. CEK LAGI EMAIL DI USERS
-        # =================================================
-
-        existing_user = (
-
-            supabase
-
-            .table("users")
-
-            .select("id")
-
-            .eq("email", email)
-
-            .limit(1)
-
-            .execute()
-
-        )
-
-
-        if existing_user.data:
-
-
-            # Hapus pending
-
-            admin.table(
-                "pending_registrations"
-            ).delete().eq(
-                "email",
-                email
-            ).execute()
-
-
-            raise HTTPException(
-                status_code=400,
-                detail="Email sudah terdaftar."
-            )
-
-
-        # =================================================
-        # 8. PINDAHKAN KE USERS
-        # =================================================
-
-        admin = get_supabase_admin()
-
-
-        user_result = supabase.auth.admin.create_user({
-
+        hasil = admin.auth.admin.create_user({
             "email": pending["email"],
-
             "password": pending["password"],
-
             "email_confirm": True,
-
-            "user_metadata": {
-
-                "full_name": pending["name"]
-
-            }
-
+            "user_metadata": {"full_name": pending["name"]}
         })
+        if not hasil.user:
+            raise HTTPException(status_code=400, detail="Gagal membuat akun di Supabase Auth.")
 
-
-        print("=== AUTH USER RESULT ===")
-
-        print("USER:", user_result.user)
-
-        print(
-            "USER ID:",
-            user_result.user.id if user_result.user else None
-        )
-
-        print(
-            "EMAIL:",
-            user_result.user.email if user_result.user else None
-        )
-
-
-        if not user_result.user:
-
-            raise HTTPException(
-                status_code=400,
-                detail="Gagal membuat akun di Supabase Auth."
-            )
-
-
-        user_id = user_result.user.id
-
-
-        print(
-            "✅ USER BERHASIL DIBUAT DI AUTH.USERS"
-        )
-
-
-        # =================================================
-        # 9. HAPUS PENDING
-        # =================================================
-
-        admin.table(
-            "pending_registrations"
-        ).delete().eq(
-            "email",
-            email
-        ).execute()
-
-
-        print(
-            "✅ PENDING REGISTRATION DIHAPUS"
-        )
-
-
-        # =================================================
-        # 10. RESPONSE KE FRONTEND
-        # =================================================
-
-        return {
-
-            "success": True,
-
-            "message": (
-                "Email berhasil diverifikasi. "
-                "Akun berhasil dibuat."
-            ),
-
-            "email": email,
-
-            "redirect": "/login"
-
-        }
-
-
-    # =====================================================
-    # HTTP ERROR
-    # =====================================================
+        hapus_pending()
+        percobaan.pop(kunci, None)
 
     except HTTPException:
-
         raise
 
-
-    # =====================================================
-    # ERROR LAIN
-    # =====================================================
+    except AuthApiError as e:
+        print("ERROR VERIFY OTP:", repr(e))
+        raise HTTPException(status_code=400, detail=f"Verifikasi OTP gagal: {e}")
 
     except Exception as e:
+        print("ERROR VERIFY OTP:", repr(e))
+        raise HTTPException(status_code=500, detail="Verifikasi OTP gagal.")
 
-        print(
-            "❌ ERROR VERIFY OTP:",
-            repr(e)
-        )
-
-
-        raise HTTPException(
-            status_code=500,
-            detail=(
-                f"Verifikasi OTP gagal: {str(e)}"
-            )
-        )
+    return {
+        "success": True,
+        "message": "Email berhasil diverifikasi. Akun berhasil dibuat.",
+        "email": email,
+        "redirect": "/login"
+    }
