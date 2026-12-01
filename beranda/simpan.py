@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from auth.dependencies import get_current_user
-from jelajahi.detail import _foto
+from jelajahi.detail import KOLOM_FOTO, _foto, _kredit
 from supabase_client import supabase
 
 router = APIRouter(prefix="/beranda", tags=["Beranda"])
@@ -85,7 +85,7 @@ def ringkas_wisata(ids: list) -> dict:
     foto = {}
     for f in (
         supabase.table("wisata_foto")
-        .select("wisata_id, photo_url")
+        .select(KOLOM_FOTO)
         .in_("wisata_id", ids)
         .order("is_primary", desc=True)
         .order("urutan")
@@ -93,8 +93,11 @@ def ringkas_wisata(ids: list) -> dict:
         .data
     ):
         if _foto(f["photo_url"]):
-            foto.setdefault(f["wisata_id"], f["photo_url"])
-    return {w["id"]: {**w, "foto": foto.get(w["id"])} for w in wisata}
+            foto.setdefault(f["wisata_id"], f)
+    return {
+        w["id"]: {**w, "foto": (foto.get(w["id"]) or {}).get("photo_url"), "kredit_foto": _kredit(foto.get(w["id"]))}
+        for w in wisata
+    }
 
 
 @router.get("/simpan")

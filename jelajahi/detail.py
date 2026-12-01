@@ -25,6 +25,16 @@ def _foto(v):
     return None if s and any(x in s for x in FOTO_MATI) else s
 
 
+KOLOM_FOTO = "wisata_id, photo_url, fotografer, lisensi, sumber_url"
+
+
+def _kredit(baris):
+    """Kredit yang wajib ditampilkan untuk foto berlisensi Creative Commons, atau None."""
+    if not baris or not _bersih(baris.get("fotografer")):
+        return None
+    return {k: baris.get(k) for k in ("fotografer", "lisensi", "sumber_url")}
+
+
 def _singkat(teks: str, maks: int = 200) -> str:
     if len(teks) <= maks:
         return teks
@@ -66,7 +76,7 @@ def detail_destinasi(wisata_id: int):
 
         foto_rows = (
             supabase.table("wisata_foto")
-            .select("photo_url")
+            .select(KOLOM_FOTO)
             .eq("wisata_id", wisata_id)
             .execute()
             .data
@@ -87,11 +97,9 @@ def detail_destinasi(wisata_id: int):
         raise HTTPException(status_code=500, detail=f"Gagal mengambil detail wisata: {e}")
 
     # ---- foto: 1 acak dari wisata_foto, cadangan photo_url_utama ----
-    daftar_foto = [f["photo_url"] for f in foto_rows if _foto(f.get("photo_url"))]
-    if daftar_foto:
-        foto = random.choice(daftar_foto)
-    else:
-        foto = _foto(d.get("photo_url_utama"))
+    daftar_foto = [f for f in foto_rows if _foto(f.get("photo_url"))]
+    terpilih = random.choice(daftar_foto) if daftar_foto else None
+    foto = terpilih["photo_url"] if terpilih else _foto(d.get("photo_url_utama"))
 
     # ---- lokasi ----
     desa = _bersih(d.get("desa_kelurahan"))
@@ -133,6 +141,7 @@ def detail_destinasi(wisata_id: int):
         "lokasi": lokasi,
         "deskripsi": deskripsi,
         "foto": foto,
+        "kredit_foto": _kredit(terpilih),
         "ulasan": ulasan,
         "link_maps": link_maps,
         "latitude": w.get("latitude"),

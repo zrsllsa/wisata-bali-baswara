@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query
 from supabase_client import supabase
 
-from jelajahi.detail import _bersih, _foto, _singkat
+from jelajahi.detail import KOLOM_FOTO, _bersih, _foto, _kredit, _singkat
 
 router = APIRouter(prefix="/beranda", tags=["Beranda"])
 
@@ -15,19 +15,31 @@ def destinasi_populer(
     kategori: Kategori = Query("all", description="Filter kategori"),
 ):
     try:
-        # 1. Ambil 6 wisata dengan rating tertinggi
-        # rating NULL harus dibuang: di Postgres NULL dianggap terbesar saat desc
-        query = (
-            supabase.table("Wisata-bali")
-            .select("id, nama, kategori, kabupaten_kota, preferensi, rating")
-            .not_.is_("rating", "null")
-        )
+        # 1. Ambil 6 wisata dengan rating tertinggi, yang punya foto asli didahulukan
+        def teratas(hanya_id=None):
+            # rating NULL harus dibuang: di Postgres NULL dianggap terbesar saat desc
+            query = (
+                supabase.table("Wisata-bali")
+                .select("id, nama, kategori, kabupaten_kota, preferensi, rating")
+                .not_.is_("rating", "null")
+            )
+            if kategori != "all":
+                # ilike tanpa wildcard = cocok persis tapi tidak peka huruf besar/kecil
+                query = query.ilike("kategori", kategori)
+            if hanya_id:
+                query = query.in_("id", hanya_id)
+            return query.order("rating", desc=True).limit(6).execute().data
 
-        if kategori != "all":
-            # ilike tanpa wildcard = cocok persis tapi tidak peka huruf besar/kecil
-            query = query.ilike("kategori", kategori)
+        # foto asli = yang punya nama fotografer
+        berfoto = sorted({
+            f["wisata_id"]
+            for f in supabase.table("wisata_foto").select("wisata_id").not_.is_("fotografer", "null").execute().data
+        })
+        wisata = teratas(berfoto) if berfoto else []
 
-        wisata = query.order("rating", desc=True).limit(6).execute().data
+        if len(wisata) < 6:  # kategori yang foto aslinya kurang dari 6 diisi wisata lain
+            sudah = {w["id"] for w in wisata}
+            wisata += [w for w in teratas() if w["id"] not in sudah][: 6 - len(wisata)]
 
         if not wisata:
             return {"kategori": kategori, "data": []}
@@ -49,7 +61,7 @@ def destinasi_populer(
         # foto: yang is_primary dulu, cadangan photo_url_utama
         foto_rows = (
             supabase.table("wisata_foto")
-            .select("wisata_id, photo_url")
+            .select(KOLOM_FOTO)
             .in_("wisata_id", ids)
             .order("is_primary", desc=True)
             .order("urutan")
@@ -59,7 +71,7 @@ def destinasi_populer(
         foto_map = {}
         for f in foto_rows:
             if _foto(f["photo_url"]):
-                foto_map.setdefault(f["wisata_id"], f["photo_url"])
+                foto_map.setdefault(f["wisata_id"], f)
 
         # 3. Gabungkan
         hasil = [
@@ -67,7 +79,8 @@ def destinasi_populer(
                 "id": w["id"],
                 "nama": w["nama"],
                 "rating": w["rating"],
-                "foto": foto_map.get(w["id"]) or utama_map.get(w["id"]),
+                "foto": foto_map[w["id"]]["photo_url"] if w["id"] in foto_map else utama_map.get(w["id"]),
+                "kredit_foto": _kredit(foto_map.get(w["id"])),
                 "deskripsi": (deskripsi_map.get(w["id"]) and _singkat(deskripsi_map[w["id"]]))
                 or f'{w["nama"]} termasuk {_bersih(w.get("preferensi")) or _bersih(w.get("kategori")) or "wisata"} di {_bersih(w.get("kabupaten_kota")) or "Bali"}.',
             }
