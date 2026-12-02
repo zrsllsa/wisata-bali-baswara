@@ -1,6 +1,11 @@
+import os
 import random
+import textwrap
+import zlib
+from urllib.parse import quote
+from xml.sax.saxutils import escape
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query, Response
 
 from supabase_client import supabase
 
@@ -33,6 +38,31 @@ def _kredit(baris):
     if not baris or not _bersih(baris.get("fotografer")):
         return None
     return {k: baris.get(k) for k in ("fotografer", "lisensi", "sumber_url")}
+
+
+BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000").rstrip("/")
+
+
+def foto_kosong(nama: str) -> str:
+    """URL gambar pengganti bertuliskan nama wisata, untuk wisata yang belum punya foto."""
+    return f"{BACKEND_URL}/api/jelajahi/foto-kosong?nama={quote(nama or 'Wisata')}"
+
+
+@router.get("/foto-kosong")
+def gambar_foto_kosong(nama: str = Query("Wisata", max_length=80)):
+    baris = textwrap.wrap(nama, 18)[:3] or ["Wisata"]
+    warna = ["#1f6f78", "#7a4e2d", "#4a6b3a", "#6a4c93", "#a23e48", "#2f4b7c"][zlib.crc32(nama.encode()) % 6]
+    teks = "".join(
+        f'<text x="200" y="{140 + i * 30}" text-anchor="middle" font-family="sans-serif" '
+        f'font-size="24" font-weight="bold" fill="#fff">{escape(b)}</text>'
+        for i, b in enumerate(baris)
+    )
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width="400" height="300" fill="{warna}"/>'
+        f'{teks}<text x="200" y="260" text-anchor="middle" font-family="sans-serif" font-size="14" fill="#ffffffcc">'
+        "Foto belum tersedia</text></svg>"
+    )
+    return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
 
 
 def _singkat(teks: str, maks: int = 200) -> str:
@@ -99,7 +129,7 @@ def detail_destinasi(wisata_id: int):
     # ---- foto: 1 acak dari wisata_foto, cadangan photo_url_utama ----
     daftar_foto = [f for f in foto_rows if _foto(f.get("photo_url"))]
     terpilih = random.choice(daftar_foto) if daftar_foto else None
-    foto = terpilih["photo_url"] if terpilih else _foto(d.get("photo_url_utama"))
+    foto = (terpilih["photo_url"] if terpilih else _foto(d.get("photo_url_utama"))) or foto_kosong(w["nama"])
 
     # ---- lokasi ----
     desa = _bersih(d.get("desa_kelurahan"))

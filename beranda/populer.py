@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query
 from supabase_client import supabase
 
-from jelajahi.detail import KOLOM_FOTO, _bersih, _foto, _kredit, _singkat
+from jelajahi.detail import KOLOM_FOTO, _bersih, _foto, _kredit, _singkat, foto_kosong
 
 router = APIRouter(prefix="/beranda", tags=["Beranda"])
 
@@ -79,7 +79,8 @@ def destinasi_populer(
                 "id": w["id"],
                 "nama": w["nama"],
                 "rating": w["rating"],
-                "foto": foto_map[w["id"]]["photo_url"] if w["id"] in foto_map else utama_map.get(w["id"]),
+                "foto": (foto_map[w["id"]]["photo_url"] if w["id"] in foto_map else utama_map.get(w["id"]))
+                or foto_kosong(w["nama"]),
                 "kredit_foto": _kredit(foto_map.get(w["id"])),
                 "deskripsi": (deskripsi_map.get(w["id"]) and _singkat(deskripsi_map[w["id"]]))
                 or f'{w["nama"]} termasuk {_bersih(w.get("preferensi")) or _bersih(w.get("kategori")) or "wisata"} di {_bersih(w.get("kabupaten_kota")) or "Bali"}.',
