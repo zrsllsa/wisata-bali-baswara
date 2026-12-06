@@ -1,4 +1,6 @@
 import os
+import json
+from pathlib import Path
 import random
 import textwrap
 import zlib
@@ -28,6 +30,19 @@ def _foto(v):
     """URL foto yang masih bisa dipakai, atau None."""
     s = _bersih(v)
     return None if s and any(x in s for x in FOTO_MATI) else s
+
+
+# Daftar URL yang lolos validasi HTTP, per wisata_id.
+# Tidak membuka blokir URL lama secara global.
+with Path(__file__).with_name("foto_valid.json").open(encoding="utf-8") as _f:
+    FOTO_VALID = json.load(_f)
+
+
+def _foto_utama(v, wisata_id):
+    s = _bersih(v)
+    if s and FOTO_VALID.get(str(wisata_id)) == s:
+        return s
+    return _foto(s)
 
 
 KOLOM_FOTO = "wisata_id, photo_url, fotografer, lisensi, sumber_url"
@@ -126,10 +141,15 @@ def detail_destinasi(wisata_id: int):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Gagal mengambil detail wisata: {e}")
 
-    # ---- foto: 1 acak dari wisata_foto, cadangan photo_url_utama ----
+    # ---- foto: kandidat baru tervalidasi, galeri lama, lalu placeholder ----
+    utama_valid = _foto_utama(d.get("photo_url_utama"), wisata_id)
     daftar_foto = [f for f in foto_rows if _foto(f.get("photo_url"))]
-    terpilih = random.choice(daftar_foto) if daftar_foto else None
-    foto = (terpilih["photo_url"] if terpilih else _foto(d.get("photo_url_utama"))) or foto_kosong(w["nama"])
+    if utama_valid and FOTO_VALID.get(str(wisata_id)) == utama_valid:
+        foto = utama_valid
+        terpilih = next((f for f in foto_rows if _bersih(f.get("photo_url")) == foto), None)
+    else:
+        terpilih = random.choice(daftar_foto) if daftar_foto else None
+        foto = (terpilih["photo_url"] if terpilih else utama_valid) or foto_kosong(w["nama"])
 
     # ---- lokasi ----
     desa = _bersih(d.get("desa_kelurahan"))
